@@ -95,7 +95,7 @@ def test_scheduler_calls_are_mocked_and_failure_is_visible(monkeypatch,tmp_path,
     calls=[]
     def fake_run(args,**kwargs):
         calls.append(args)
-        if args[0]=='whoami':return Mock(stdout='DOMAIN\\fixture',returncode=0)
+        if args[0]=='whoami.exe':return Mock(stdout=b'"DOMAIN\\fixture","S-1-5-21-11-22-33-1001"\r\n',returncode=0)
         if '/Create' in args:
             from pathlib import Path
             from xml.etree import ElementTree as ET
@@ -167,3 +167,55 @@ def test_scheduler_trigger_order_and_first_install_recovery(tmp_path):
 
     assert logon.find('t:ExecutionTimeLimit',ns).text=='PT0S'
     assert timer.find('t:ExecutionTimeLimit',ns).text=='PT0S'
+
+
+def test_startup_resolves_sid_and_registers_with_localized_account(monkeypatch, tmp_path):
+    import subprocess
+    from pathlib import Path
+    from xml.etree import ElementTree as ET
+
+    sid = 'S-1-5-21-11-22-33-1001'
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        if args[0] == 'whoami.exe':
+            assert args[1:] == ['/user', '/fo', 'csv', '/nh']
+            assert kwargs == {'capture_output': True, 'check': True}
+            # Account bytes invalid in UTF-8; the following SID is still ASCII.
+            return subprocess.CompletedProcess(args, 0, b'"\xb5\xe7\xc4\xd4\\fixture","' + sid.encode() + b'"\r\n')
+        if args[1] == '/Create':
+            ns = {'t': 'http://schemas.microsoft.com/windows/2004/02/mit/task'}
+            root = ET.fromstring(Path(args[5]).read_bytes())
+            assert root.findtext('t:Triggers/t:LogonTrigger/t:UserId', namespaces=ns) == sid
+            assert root.findtext('t:Principals/t:Principal/t:UserId', namespaces=ns) == sid
+            assert root.findtext('t:Principals/t:Principal/t:LogonType', namespaces=ns) == 'InteractiveToken'
+        return subprocess.CompletedProcess(args, 0, b'')
+
+    from types import SimpleNamespace
+    monkeypatch.setattr(startup, 'os', SimpleNamespace(name='nt'))
+    monkeypatch.setattr(startup.subprocess, 'run', run)
+    exe = tmp_path / 'python.exe'
+    exe.touch()
+    exe.with_name('pythonw.exe').touch()
+    monkeypatch.setattr(startup, 'sys', SimpleNamespace(executable=exe))
+    assert startup.enable_startup()['start_requested']
+    assert [args[1] for args in calls] == ['/user', '/Create', '/Run']
+
+
+def test_startup_rejects_invalid_whoami_output_before_registration(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    import pytest
+
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, 0, b'"DOMAIN\\fixture","SID unavailable"\r\n')
+
+    monkeypatch.setattr(startup, 'os', SimpleNamespace(name='nt'))
+    monkeypatch.setattr(startup.subprocess, 'run', run)
+    with pytest.raises(RuntimeError, match='current Windows account SID'):
+        startup.enable_startup()
+    assert len(calls) == 1

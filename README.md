@@ -182,6 +182,8 @@ reported; setup never claims that persistent recovery is enabled after an error.
 
 After local opt-in, Task Scheduler starts the worker on demand immediately. An independent TimeTrigger starts about one minute after setup and repeats every five minutes indefinitely; a separate LogonTrigger starts it at subsequent logons. Omitted Duration/EndBoundary means indefinite repetition. ExecutionTimeLimit PT0S allows a long-running worker; IgnoreNew avoids concurrent task instances. The user must remain logged in and the computer runnable.
 
+The task principal and logon trigger use the current Windows account SID, so localized computer or account names cannot be corrupted by console encoding. For an existing installation, rerun the updated `python run.py startup enable` to replace the same recovery task; queued jobs are preserved.
+
 XML order follows [Microsoft Task Scheduler Schema](https://learn.microsoft.com/en-us/windows/win32/taskschd/task-scheduler-schema); omitted repeat duration follows [RepetitionPattern.Duration](https://learn.microsoft.com/en-us/windows/win32/taskschd/repetitionpattern-duration).
 
 ## 国产宿主快速接入（v0.2.4）

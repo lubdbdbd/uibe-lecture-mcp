@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,14 +53,27 @@ def task_xml(root, python, user, data=None, *, now=None):
     return ET.tostring(t,encoding='utf-16',xml_declaration=True)
 
 
+def current_user_sid():
+    # Account names can be emitted in a different code page from Python's
+    # default. Ignore the name column and decode only the ASCII SID.
+    try:
+        result = subprocess.run(
+            ['whoami.exe', '/user', '/fo', 'csv', '/nh'],
+            capture_output=True, check=True,
+        )
+    except (OSError, subprocess.CalledProcessError):
+        raise RuntimeError('Unable to read current Windows account SID') from None
+    match = re.fullmatch(rb'"[^\r\n]+","(S-1-[0-9]+(?:-[0-9]+)+)"', result.stdout.strip())
+    if not match:
+        raise RuntimeError('Unable to read current Windows account SID')
+    return match.group(1).decode('ascii')
+
+
 def enable_startup():
     if os.name != 'nt': raise RuntimeError('Windows Task Scheduler is required')
     from .service import ROOT
-    # The account is resolved by Windows, never accepted from website content.
-    user=subprocess.run(['whoami'],capture_output=True,text=True,check=True).stdout.strip()
-    if not user: raise RuntimeError('Unable to identify current Windows account')
     from .storage import data_dir
-    payload=task_xml(ROOT,sys.executable,user,data_dir())
+    payload=task_xml(ROOT,sys.executable,current_user_sid(),data_dir())
     with tempfile.TemporaryDirectory(prefix='uibe-startup-') as tmp:
         path=Path(tmp)/'task.xml';path.write_bytes(payload)
         result=subprocess.run(['schtasks','/Create','/TN',task_name(ROOT),'/XML',str(path),'/F'],capture_output=True)
